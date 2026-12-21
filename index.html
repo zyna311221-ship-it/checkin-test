@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check-in công tác (TEST)</title>
+<style>
+:root{--acc:#127a52;--ink:#1d2a26;--mut:#66756f;--line:#d9e1dd;--bg:#f4f6f5;--ok:#15803d;--bad:#b91c1c;--warn:#b45309}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#0f3d2e;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header b{flex:1}header small{opacity:.8}.test{background:#f6b73c;color:#000;border-radius:5px;padding:1px 7px;font-size:12px;font-weight:700}
+main{max-width:1100px;margin:auto;padding:14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.card h3{margin:0 0 10px;font-size:16px}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 13px;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5;cursor:not-allowed}
+.big{width:100%;padding:18px;font-size:20px;font-weight:700;border-radius:14px}
+input,select,textarea{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;width:100%}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{width:auto}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.slot{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;font-size:13px}.slot.on{background:#e7f4ee;border-color:var(--acc);color:var(--acc);font-weight:600}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}.tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid var(--line);padding:5px 7px;text-align:left;vertical-align:top}th{background:#e9f3ee;white-space:nowrap}
+td.n{text-align:right}.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}.mut{color:var(--mut)}.sm{font-size:12.5px}
+.msg{padding:10px 12px;border-radius:8px;margin:8px 0}.msg.ok{background:#e7f4ee}.msg.bad{background:#fdecea}.msg.info{background:#e8f1fb;color:#174a7a;font-weight:400}
+.login{max-width:380px;margin:30px auto}
+dialog{border:none;border-radius:12px;max-width:760px;width:95vw;padding:16px}
+#qrBox canvas{border:8px solid #fff;box-shadow:0 0 0 1px var(--line)}
+@media(max-width:560px){.slots{grid-template-columns:repeat(2,1fr)}}
+</style></head><body>
+<header><b>📍 Check-in công tác <span class="test">BẢN TEST</span></b><small id="who"></small><button id="outBtn" hidden onclick="logout()">Đăng xuất</button></header>
+<main id="app"><div class="card">Đang tải…</div></main>
+<dialog id="dlg"><div id="dlgBody"></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button onclick="dlg.close()">Đóng</button></div></dialog>
+<script>
+/* ===== Kết nối máy chủ: Apps Script (google.script.run) hoặc trang tĩnh gọi URL Apps Script (?api=...) ===== */
+const Q=new URLSearchParams(location.search);
+if(Q.get('api'))localStorage.setItem('ck_api',Q.get('api'));
+const DEFAULT_API='https://script.google.com/macros/s/AKfycbxMvGqruCA1mKLmndr-h0WD1zG5s-C5LBhwKoXzm0QYRwl8jRUO79KiyLDNp9024eXh/exec';
+const API_URL=localStorage.getItem('ck_api')||DEFAULT_API;
+let TOKEN=sessionStorage.getItem('ck_tk')||'',USER=null,CFG={khung:[]},TAB='ci',NGAY='',YM='',DIEM=[],LAST_REP=null;
+function call(action,data){const body=JSON.stringify(Object.assign({action,token:TOKEN},data||{}));
+ let p;
+ if(window.__MOCK_API)p=Promise.resolve(window.__MOCK_API(body));
+ else if(window.google&&google.script&&google.script.run)p=new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej).api(body));
+ else if(API_URL)p=fetch(API_URL,{method:'POST',body,headers:{'Content-Type':'text/plain;charset=utf-8'}}).then(r=>r.text());
+ else return Promise.reject(new Error('Chưa cấu hình máy chủ. Mở trang với tham số ?api=<link Apps Script /exec>.'));
+ return p.then(t=>{const o=typeof t==='string'?JSON.parse(t):t;if(!o.ok){if(o.auth){TOKEN='';sessionStorage.removeItem('ck_tk');USER=null;setTimeout(showLogin,50)}throw new Error(o.err||'Lỗi')}return o})}
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0'),iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),dmy=s=>s?s.split('-').reverse().join('/'):'';
+const dlg=$('#dlg');function popup(h){$('#dlgBody').innerHTML=h;dlg.showModal()}
+function flash(el,t,cls){el.innerHTML=`<div class="msg ${cls||'bad'}">${esc(t)}</div>`}
+const isMgr=()=>USER&&['HR','QL_CONGTY','QL_DOI'].includes(USER.quyen);
+
+/* ===== Đăng nhập ===== */
+function showLogin(){$('#who').textContent='';$('#outBtn').hidden=true;
+ $('#app').innerHTML=`<div class="card login"><h3>Đăng nhập</h3><p class="sm mut">Dùng mã nhân viên và PIN cá nhân do HR cấp.</p>
+ <label>Mã nhân viên<input id="lgMa" autocomplete="username" autocapitalize="characters"></label>
+ <label>PIN<input id="lgPin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8"></label>
+ <button class="pri big" id="lgBtn" onclick="doLogin()">Đăng nhập</button><div id="lgMsg"></div></div>`;
+ $('#lgPin').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});$('#lgMa').focus()}
+function doLogin(){const b=$('#lgBtn');b.disabled=true;
+ call('login',{ma:$('#lgMa').value.trim(),pin:$('#lgPin').value.trim()}).then(o=>{TOKEN=o.token;sessionStorage.setItem('ck_tk',TOKEN);USER=o.user;start()})
+ .catch(e=>{flash($('#lgMsg'),e.message);b.disabled=false;$('#lgPin').value=''})}
+function logout(){call('logout').catch(()=>{});TOKEN='';sessionStorage.removeItem('ck_tk');USER=null;showLogin()}
+function start(){$('#who').textContent=USER.ma+' – '+USER.ten+' · '+USER.tenQuyen;$('#outBtn').hidden=false;TAB='ci';NGAY=iso(new Date());YM=NGAY.slice(0,7);render()}
+
+/* ===== Khung chính ===== */
+function render(){const tabs=[['ci','📍 Check-in của tôi']];if(isMgr())tabs.push(['nk','📒 Nhật ký ngày'],['bc','📈 Báo cáo tháng']);if(USER.quyen==='HR')tabs.push(['qr','🔳 Mã QR & email']);
+ $('#app').innerHTML=(tabs.length>1?`<div class="tabs">${tabs.map(t=>`<button class="${TAB===t[0]?'on':''}" onclick="TAB='${t[0]}';render()">${t[1]}</button>`).join('')}</div>`:'')+'<div id="pane"><div class="card">Đang tải…</div></div>';
+ ({ci:paneCheckin,nk:paneNhatKy,bc:paneBaoCao,qr:paneQR})[TAB]()}
+
+/* ===== 1-2. CHECK-IN ===== */
+function paneCheckin(){Promise.all([call('homNay'),DIEM.length?Promise.resolve({list:DIEM}):call('diem')]).then(([h,d])=>{DIEM=d.list;CFG.khung=h.khung;drawCheckin(h)}).catch(e=>flash($('#pane'),e.message))}
+function drawCheckin(h,note){const mock=!!window.__MOCK_API;
+ $('#pane').innerHTML=`<div class="card"><h3>Hôm nay ${dmy(h.ngay)}</h3>
+ <div class="slots">${h.khung.map((k,i)=>`<div class="slot ${h.daCheck[i]?'on':''}">Khung ${k.so}<br><b>${k.tu}–${k.den}</b><br>${h.daCheck[i]?'✔ Đã check-in':'Chưa'}</div>`).join('')}</div>
+ <button class="pri big" id="ciBtn" onclick="doCheckin()">📍 CHECK-IN NGAY</button>
+ ${mock?`<div class="msg info sm">Chế độ thử cục bộ: trình duyệt không có GPS thì dùng tọa độ giả lập dưới đây.<div class="row" style="margin-top:6px"><input id="mLat" placeholder="Vĩ độ" value="10.0701" style="width:120px"><input id="mLng" placeholder="Kinh độ" value="105.7521" style="width:120px"><input id="mAcc" placeholder="Sai số m" value="15" style="width:90px"><label class="sm" style="margin:0"><input type="checkbox" id="mUse" checked style="width:auto"> dùng giả lập</label></div><div class="row" style="margin-top:6px">Giờ giả lập: <input type="time" id="mTime" style="width:120px" onchange="__MOCK_SETTIME(this.value);paneCheckin()"><button onclick="__MOCK_SETTIME('');paneCheckin()">Giờ thật</button><button onclick="__MOCK_RESET()">Xóa dữ liệu thử</button></div></div>`:''}
+ <div id="ciMsg">${note||''}</div>
+ <p class="sm mut">Bấm nút là app lấy vị trí GPS của điện thoại và gửi về máy chủ kèm giờ máy chủ. Bạn không xem hay sửa được tọa độ đã gửi. Check-in ngoài các khung giờ trên được ghi "Ngoài khung".</p>
+ <h3 style="margin-top:14px">Lần check-in hôm nay</h3>${h.checkins.length?`<table><tr><th>Giờ</th><th>Khung</th></tr>${h.checkins.map(c=>`<tr><td>${c.gio}</td><td>${c.khung}</td></tr>`).join('')}</table>`:'<p class="mut">Chưa check-in lần nào.</p>'}</div>
+ <div class="card"><h3>Phiếu công tác hôm nay (form test rút gọn)</h3>${h.phieu.length?h.phieu.map(p=>`<div class="msg ok">✔ Đã nộp phiếu <b>${esc(p.so)}</b> — điểm ${esc(p.diem)}: ${esc(p.nd)}</div>`).join(''):'<div class="msg bad">Chưa nộp phiếu công tác hôm nay.</div>'}
+ <label>Ngày công tác<input type="date" id="pNgay" value="${h.ngay}"></label>
+ <label>Điểm công tác<select id="pDiem"><option value="">— Chọn điểm —</option>${DIEM.map(d=>`<option value="${esc(d.ma)}">${esc(d.ma+' – '+d.ten)}</option>`).join('')}</select></label>
+ <label>Nội dung công việc<textarea id="pNd" rows="2"></textarea></label><button onclick="doPhieu()">Nộp phiếu (test)</button><div id="pMsg"></div></div>`}
+function getPos(){if(window.__MOCK_API&&$('#mUse')&&$('#mUse').checked)return Promise.resolve({lat:+$('#mLat').value,lng:+$('#mLng').value,acc:+$('#mAcc').value});
+ return new Promise((res,rej)=>{if(!navigator.geolocation)return rej(new Error('Thiết bị không hỗ trợ GPS.'));
+  navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}),
+   e=>rej(new Error(e.code===1?'Bạn chưa cho phép truy cập vị trí. Hãy bật Vị trí và cấp quyền cho trình duyệt rồi thử lại.':e.code===3?'Lấy vị trí quá lâu — ra chỗ thoáng và thử lại.':'Không lấy được vị trí GPS.')),
+   {enableHighAccuracy:true,timeout:25000,maximumAge:0})})}
+function doCheckin(){const b=$('#ciBtn');b.disabled=true;b.textContent='Đang lấy vị trí GPS…';
+ getPos().then(p=>{b.textContent='Đang gửi…';return call('checkin',Object.assign(p,{ua:navigator.userAgent}))})
+ .then(h=>drawCheckin(h,`<div class="msg ok">✔ Đã check-in lúc <b>${h.vuaCheckin.gio}</b> — ${h.vuaCheckin.khung}</div>`))
+ .catch(e=>{flash($('#ciMsg'),e.message);b.disabled=false;b.textContent='📍 CHECK-IN NGAY'})}
+function doPhieu(){call('nopPhieu',{ngay:$('#pNgay').value,diem:$('#pDiem').value,noiDung:$('#pNd').value.trim()}).then(o=>{paneCheckin();setTimeout(()=>{const m=$('#pMsg');m&&flash(m,'Đã nộp phiếu '+o.so,'ok')},400)}).catch(e=>flash($('#pMsg'),e.message))}
+
+/* ===== 3-4. NHẬT KÝ NGÀY ===== */
+let NK=null,NKDOI='';
+function paneNhatKy(){$('#pane').innerHTML='<div class="card">Đang tổng hợp…</div>';call('nhatKy',{ngay:NGAY}).then(o=>{NK=o;drawNK()}).catch(e=>flash($('#pane'),e.message))}
+function drawNK(){const o=NK,doiL=[...new Set(o.list.map(r=>r.doi))],L=o.list.filter(r=>!NKDOI||r.doi===NKDOI),hr=USER.quyen==='HR',ql=USER.quyen==='QL_DOI'||USER.quyen==='QL_CONGTY';
+ const du=L.filter(r=>r.dieuKien).length;
+ $('#pane').innerHTML=`<div class="card"><div class="row"><label style="margin:0">Ngày <input type="date" value="${o.ngay}" onchange="NGAY=this.value;paneNhatKy()"></label>
+ ${doiL.length>1?`<label style="margin:0">Bộ phận/Đội <select onchange="NKDOI=this.value;drawNK()"><option value="">Tất cả</option>${doiL.map(d=>`<option ${d===NKDOI?'selected':''}>${esc(d)}</option>`).join('')}</select></label>`:''}
+ <span class="sm mut">Phạm vi: <b>${esc(o.pham_vi)}</b> · ${L.length} người · đủ điều kiện ${du}</span>${hr?'<button class="pri" onclick="chotAll()">Chốt công tất cả người đủ điều kiện</button>':''}</div>
+ <p class="sm mut">${hr?'HR: xem tất cả, chốt công.':ql?'Quản lý: chỉ xem và xác nhận, không sửa dữ liệu check-in.':''} Dữ liệu đồng thời được ghi vào sheet NHAT_KY_TEST.</p>
+ <div class="wrap"><table><tr><th>Mã NV</th><th>Họ tên</th><th>Bộ phận/Đội</th><th>Phiếu</th><th>Check-in</th><th>Vị trí</th><th>Kết luận</th><th>Lý do</th><th>QL xác nhận</th><th>HR chốt công</th><th></th></tr>
+ ${L.map(r=>`<tr><td>${esc(r.ma)}</td><td>${esc(r.ten)}</td><td>${esc(r.doi)}</td><td class="${r.daNopPhieu?'ok':'bad'}">${r.daNopPhieu?'Đã nộp':'Chưa nộp'}</td><td class="${r.nCheck===r.tongKhung?'ok':'bad'}">${esc(r.checkin)}</td>
+ <td class="${r.viTri==='Khớp'?'ok':r.viTri.startsWith('Không khớp')?'bad':'warn'}">${esc(r.viTri)}</td><td class="${r.dieuKien?'ok':'warn'}">${esc(r.ketLuan)}</td><td class="sm">${esc(r.lyDo)}</td>
+ <td class="sm">${r.xn?`✔ ${esc(r.xnBy)}<br><span class="mut">${esc(r.xnAt)}</span>`:''}${!r.xn&&ql?`<button onclick="xacNhan('${esc(r.ma)}')">Xác nhận</button>`:''}</td>
+ <td class="sm">${r.chot?`<span class="ok">${esc(r.chot)}</span><br><span class="mut">${esc(r.chotBy)} · ${esc(r.chotAt)}${r.chotNote?'<br>'+esc(r.chotNote):''}</span>`:''}${!r.chot&&hr?`<button onclick="chot('${esc(r.ma)}',${r.dieuKien})">Chốt công</button>`:''}</td>
+ <td><button onclick="chiTiet('${esc(r.ma)}')">Chi tiết</button></td></tr>`).join('')||'<tr><td colspan="11" class="mut">Không có nhân sự trong phạm vi.</td></tr>'}</table></div></div>`}
+function chiTiet(ma){call('chiTiet',{ngay:NK.ngay,ma}).then(o=>{const r=o.row;
+ popup(`<h3>${esc(r.ma)} – ${esc(r.ten)} · ngày ${dmy(r.ngay)}</h3><p class="sm">Phiếu: <b>${r.daNopPhieu?esc(r.soPhieu):'Chưa nộp'}</b> · Điểm chuẩn: ${esc(r.diem||'—')}<br>Kết luận: <b class="${r.dieuKien?'ok':'warn'}">${esc(r.ketLuan)}</b>${r.lyDo?' — '+esc(r.lyDo):''}</p>
+ <div class="wrap"><table><tr><th>#</th><th>Giờ (máy chủ)</th><th>Khung</th><th>Sai số GPS</th><th>Cách điểm chuẩn</th><th>Đánh giá</th><th>Bản đồ</th></tr>${r.detail.map((c,i)=>`<tr><td>${i+1}</td><td>${esc(c.gio)}</td><td>${esc(c.khung)}</td><td class="n">±${c.acc} m</td><td class="n">${c.kc==null?'—':c.kc.toLocaleString('vi-VN')+' m'}</td><td class="${c.trangThai==='Khớp'?'ok':'bad'}">${esc(c.trangThai)}</td><td><a href="${esc(c.maps)}" target="_blank" rel="noopener">Google Maps</a></td></tr>`).join('')||'<tr><td colspan="7" class="mut">Không có lần check-in nào.</td></tr>'}</table></div>
+ <p class="sm mut">Quản lý chỉ xem, không sửa được dữ liệu check-in.</p>`)}).catch(e=>alert(e.message))}
+function xacNhan(ma){call('xacNhan',{ngay:NK.ngay,ma}).then(paneNhatKy).catch(e=>alert(e.message))}
+function chot(ma,du){let note='';if(!du){note=prompt('Ngày này "Cần xem xét". Nhập lý do vẫn chốt công (để trống = hủy):')||'';if(!note.trim())return}
+ call('chotCong',{ngay:NK.ngay,ma,ghiChu:note}).then(paneNhatKy).catch(e=>alert(e.message))}
+function chotAll(){if(!confirm('Chốt công cho tất cả người "Đủ điều kiện chốt công" ngày '+dmy(NK.ngay)+'?'))return;call('chotTatCa',{ngay:NK.ngay}).then(o=>{alert('Đã chốt công '+o.n+' người');paneNhatKy()}).catch(e=>alert(e.message))}
+
+/* ===== 5. BÁO CÁO THÁNG ===== */
+function paneBaoCao(){$('#pane').innerHTML='<div class="card">Đang tổng hợp báo cáo…</div>';call('baoCao',{ym:YM}).then(o=>{LAST_REP=o;drawBC()}).catch(e=>flash($('#pane'),e.message))}
+const BCK=[['ngayCoPhieu','Ngày có phiếu'],['ngayDuKhop','Ngày check-in đủ + khớp vị trí'],['ngayThieuPhieu','Ngày thiếu phiếu'],['ngayThieuCheckin','Ngày thiếu check-in / không khớp'],['ngayDuDieuKien','Tổng ngày đủ điều kiện chốt công'],['ngayDaChot','Ngày HR đã chốt']];
+function drawBC(){const o=LAST_REP;
+ $('#pane').innerHTML=`<div class="card"><div class="row"><label style="margin:0">Tháng <input type="month" value="${o.ym}" onchange="YM=this.value;paneBaoCao()"></label><button class="pri" onclick="xExcel()">Xuất Excel</button><button onclick="xJson()">Xuất JSON</button><span class="sm mut">Phạm vi: <b>${esc(o.phamVi)}</b> · từ ${dmy(o.tuNgay)} đến ${dmy(o.denNgay)} · chỉ tính ngày có phiếu hoặc có check-in</span></div></div>
+ <div class="card"><h3>Theo nhân sự</h3><div class="wrap"><table><tr><th>Mã NV</th><th>Họ tên</th><th>Bộ phận/Đội</th>${BCK.map(k=>`<th>${k[1]}</th>`).join('')}</tr>${o.nguoi.map(r=>`<tr><td>${esc(r.ma)}</td><td>${esc(r.ten)}</td><td>${esc(r.doi)}</td>${BCK.map(k=>`<td class="n">${r[k[0]]}</td>`).join('')}</tr>`).join('')}</table></div></div>
+ <div class="card"><h3>Theo bộ phận/đội</h3><div class="wrap"><table><tr><th>Bộ phận/Đội</th><th>Số người</th>${BCK.map(k=>`<th>${k[1]}</th>`).join('')}</tr>${o.doi.map(r=>`<tr><td>${esc(r.doi)}</td><td class="n">${r.soNguoi}</td>${BCK.map(k=>`<td class="n">${r[k[0]]}</td>`).join('')}</tr>`).join('')}</table></div></div>`}
+function save(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)}
+function loadJs(src){return new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Không tải được thư viện '+src));document.head.appendChild(s)})}
+function xJson(){save(`BaoCao_CheckinGPS_TEST_${LAST_REP.ym}.json`,new Blob([JSON.stringify(LAST_REP,null,1)],{type:'application/json'}))}
+function xExcel(){loadJs('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').then(()=>{const o=LAST_REP,wb=XLSX.utils.book_new();
+ const h1=['Mã NV','Họ tên','Bộ phận/Đội',...BCK.map(k=>k[1])],h2=['Bộ phận/Đội','Số người',...BCK.map(k=>k[1])];
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['BÁO CÁO CHECK-IN CÔNG TÁC (TEST) — THÁNG '+o.ym.slice(5)+'/'+o.ym.slice(0,4)+' — '+o.phamVi],[],h1,...o.nguoi.map(r=>[r.ma,r.ten,r.doi,...BCK.map(k=>r[k[0]])])]),'Theo nhân sự');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([h2,...o.doi.map(r=>[r.doi,r.soNguoi,...BCK.map(k=>r[k[0]])])]),'Theo bộ phận-đội');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Ngày','Mã NV','Họ tên','Bộ phận/Đội','Phiếu','Check-in','Vị trí','Kết luận','Lý do','HR đã chốt'],...o.nguoi.flatMap(r=>r.chiTiet.map(c=>[c.ngay,r.ma,r.ten,r.doi,c.phieu,c.checkin,c.viTri,c.ketLuan,c.lyDo,c.daChot?'Có':'']))]),'Chi tiết ngày');
+ save(`BaoCao_CheckinGPS_TEST_${o.ym}.xlsx`,new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/octet-stream'}))}).catch(e=>alert(e.message))}
+
+/* ===== HR: QR + email thử ===== */
+function paneQR(){call('config').then(c=>{const inGas=!!(window.google&&google.script&&google.script.run);const link=inGas?(c.url||localStorage.getItem('ck_qrlink')):(location.origin+location.pathname);
+ $('#pane').innerHTML=`<div class="card"><h3>Mã QR mở trang check-in</h3><label>Link trang check-in<input id="qrLink" value="${esc(link)}"></label><div class="row"><button class="pri" onclick="makeQR()">Tạo QR</button><button onclick="dlQR()">Tải ảnh QR (PNG)</button></div><div id="qrBox" style="margin-top:12px;text-align:center"></div><p class="sm mut">In mã QR dán tại công trường/văn phòng. Quét QR → mở trang → đăng nhập mã NV + PIN → bấm Check-in.</p></div>
+ <div class="card"><h3>Email tổng hợp cuối ngày</h3><p class="sm mut">Tự gửi mỗi ngày theo giờ ở sheet CAU_HINH_TEST (GIO_EMAIL) tới HR, quản lý toàn công ty (toàn bộ) và quản lý đội (đội mình) có cột Email trong DANH_MUC_TEST.</p><div class="row"><input type="date" id="emNgay" value="${NGAY}" style="width:auto"><button onclick="call('guiEmailThu',{ngay:$('#emNgay').value}).then(o=>flash($('#emMsg'),o.msg,'ok')).catch(e=>flash($('#emMsg'),e.message))">Gửi thử email ngày này</button></div><div id="emMsg"></div></div>`;makeQR()}).catch(e=>flash($('#pane'),e.message))}
+function makeQR(){const v=$('#qrLink').value.trim();localStorage.setItem('ck_qrlink',v);loadJs('https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js').then(()=>{const q=qrcode(0,'M');q.addData(unescape(encodeURIComponent(v)));q.make();
+ const n=q.getModuleCount(),s=8,m=4,cv=document.createElement('canvas');cv.width=cv.height=(n+m*2)*s;const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.fillStyle='#000';
+ for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect((c+m)*s,(r+m)*s,s,s);cv.style.maxWidth='280px';cv.style.width='100%';$('#qrBox').innerHTML='';$('#qrBox').appendChild(cv);$('#qrBox').insertAdjacentHTML('beforeend',`<div class="sm mut" style="word-break:break-all">${esc(v)}</div>`)}).catch(e=>alert(e.message))}
+function dlQR(){const cv=$('#qrBox canvas');if(!cv)return;cv.toBlob(b=>save('QR_CheckinGPS_TEST.png',b))}
+
+/* ===== Khởi động ===== */
+function boot(){if(TOKEN)call('me').then(o=>{USER=o.user;start()}).catch(()=>showLogin());else showLogin()}
+if(Q.get('mock')){/* Chạy thử cục bộ: giả lập Google Sheet trong trình duyệt */
+ const ld=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)});
+ ld('mock-gas.js').then(()=>ld('Code.gs')).then(()=>{window.__MOCK_INIT();boot()})}
+else boot();
+</script></body></html>
